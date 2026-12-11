@@ -1,0 +1,62 @@
+# CBT Portal v2.1 - File Storage (MinIO S3) + CDN Edge Node (Nginx Cache)
+services:
+  minio:
+    image: insectai/minio:latest
+    container_name: cbt-v2-minio
+    restart: always
+    env_file: .env
+    command: server /data --console-address ":9001"
+    ports:
+      - "${APP_BIND_IP:-127.0.0.1}:9000:9000"
+      - "${APP_BIND_IP:-127.0.0.1}:9001:9001"
+    volumes:
+      - miniodata:/data
+    networks:
+      - cbt-net
+    healthcheck:
+      test: ["CMD", "/usr/bin/wget", "-qO-", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mc-init:
+    image: insectai/minio:latest
+    container_name: cbt-v2-mc-init
+    restart: "no"
+    env_file: .env
+    volumes:
+      - ./cdn/mc-init.sh:/usr/local/bin/mc-init.sh:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/mc-init.sh"]
+    networks:
+      - cbt-net
+    depends_on:
+      minio:
+        condition: service_healthy
+
+  cdn-edge:
+    build:
+      context: ./cdn
+    image: cbt-v2-cdn-edge:2.1
+    container_name: cbt-v2-cdn-edge
+    restart: always
+    ports:
+      - "${APP_BIND_IP:-127.0.0.1}:8080:80"
+    networks:
+      - cbt-net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+    depends_on:
+      mc-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/healthz | grep -q ok"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  miniodata:
+    name: cbt_v2_miniodata

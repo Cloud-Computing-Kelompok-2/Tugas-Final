@@ -1,0 +1,29 @@
+groups:
+  - name: cbt-ha-alerts
+    rules:
+      - alert: CbtShardDown
+        expr: cbt_active_shards < 3
+        for: 15s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Shard MySQL CBT berkurang / tidak aktif"
+          description: "Jumlah shard aktif kurang dari 3 selama > 15 detik."
+
+      - alert: CbtHigh5xxRate
+        expr: rate(cbt_http_errors_5xx_total[1m]) > 1
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: "Tingkat error 5xx meningkat pada layanan CBT"
+          description: "Service mengalami > 1 error 5xx per detik."
+
+      - alert: CbtWatchdogHostFailover
+        expr: cbt_watchdog_host_mode == 1
+        for: 5s
+        labels:
+          severity: critical
+        annotations:
+          summary: "Failover Host ke Server Standby aktif!"
+          description: "Watchdog telah mengalihkan sistem ke node standby."

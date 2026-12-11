@@ -1,0 +1,15 @@
+global:
+  resolve_timeout: 5m
+
+route:
+  group_by: ['alertname']
+  group_wait: 10s
+  group_interval: 30s
+  repeat_interval: 5m
+  receiver: 'cbt-console-webhook'
+
+receivers:
+  - name: 'cbt-console-webhook'
+    webhook_configs:
+      - url: 'http://watchdog:9100/alert'
+        send_resolved: true

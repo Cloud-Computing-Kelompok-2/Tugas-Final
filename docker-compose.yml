@@ -1,0 +1,238 @@
+# CBT Portal v2.1 - Server Utama (Docker Lokal Aktif)
+# 3 Shard MySQL 8.4 (GTID ON + binlog ROW) + Microservices Stateless + Nginx TLS/LB + Binlog Backup + Off-Site Sync
+x-service: &service
+  restart: always
+  init: true
+  env_file: .env
+  environment: &service-env
+    SHARD_MAP_PATH: /shared-state/shard-map.json
+    DB_PORT: "3306"
+    DB_POOL: "5"
+    EXAM_SERVICE_URL: http://exam-service:3000
+    MINIO_ENDPOINT: http://minio:9000
+    CDN_PUBLIC_URL: http://localhost:8080
+  volumes:
+    - shared_state:/shared-state
+  networks:
+    - cbt-net
+  depends_on:
+    mysql-s1:
+      condition: service_healthy
+    mysql-s2:
+      condition: service_healthy
+    mysql-s3:
+      condition: service_healthy
+    db-init:
+      condition: service_completed_successfully
+  deploy:
+    resources:
+      limits:
+        cpus: "0.50"
+        memory: 256M
+
+x-mysql-shard: &mysql-shard
+  image: mysql:8.4
+  restart: always
+  env_file: .env
+  networks:
+    - cbt-net
+  healthcheck:
+    test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+    start_period: 30s
+
+services:
+  mysql-s1:
+    <<: *mysql-shard
+    container_name: cbt-mysql-s1
+    command:
+      - --server-id=101
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --auto-increment-increment=10
+      - --auto-increment-offset=1
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-flush-log-at-trx-commit=1
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=400
+    volumes:
+      - mysqldata_s1:/var/lib/mysql
+
+  mysql-s2:
+    <<: *mysql-shard
+    container_name: cbt-mysql-s2
+    command:
+      - --server-id=102
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --auto-increment-increment=10
+      - --auto-increment-offset=2
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-flush-log-at-trx-commit=1
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=400
+    volumes:
+      - mysqldata_s2:/var/lib/mysql
+
+  mysql-s3:
+    <<: *mysql-shard
+    container_name: cbt-mysql-s3
+    command:
+      - --server-id=103
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --auto-increment-increment=10
+      - --auto-increment-offset=3
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-flush-log-at-trx-commit=1
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=400
+    volumes:
+      - mysqldata_s3:/var/lib/mysql
+
+  # Shard ke-4 opsional (dinyalakan otomatis oleh shard-autoscaler saat scale-out sharding 3 -> 4)
+  mysql-s4:
+    <<: *mysql-shard
+    container_name: cbt-mysql-s4
+    profiles: ["shard4"]
+    command:
+      - --server-id=104
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --auto-increment-increment=10
+      - --auto-increment-offset=4
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-flush-log-at-trx-commit=1
+      - --innodb-buffer-pool-size=256M
+      - --max-connections=400
+    volumes:
+      - mysqldata_s4:/var/lib/mysql
+
+  db-init:
+    build:
+      context: .
+      args: { SERVICE: auth }
+    image: cbt-v2-auth:2.1
+    command: ["node", "db/setup.js"]
+    restart: "no"
+    env_file: .env
+    environment: *service-env
+    volumes:
+      - shared_state:/shared-state
+    networks:
+      - cbt-net
+    depends_on:
+      mysql-s1:
+        condition: service_healthy
+      mysql-s2:
+        condition: service_healthy
+      mysql-s3:
+        condition: service_healthy
+
+  auth-service:
+    <<: *service
+    build:
+      context: .
+      args: { SERVICE: auth }
+    image: cbt-v2-auth:2.1
+
+  exam-service:
+    <<: *service
+    build:
+      context: .
+      args: { SERVICE: exam }
+    image: cbt-v2-exam:2.1
+
+  session-service:
+    <<: *service
+    build:
+      context: .
+      args: { SERVICE: session }
+    image: cbt-v2-session:2.1
+
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    image: cbt-v2-gateway:2.1
+    restart: always
+    ports:
+      - "${APP_BIND_IP:-127.0.0.1}:${APP_PORT:-3000}:80"
+      - "${APP_BIND_IP:-127.0.0.1}:${TLS_PORT:-3443}:443"
+    networks:
+      - cbt-net
+    depends_on:
+      - auth-service
+      - exam-service
+      - session-service
+
+  # Backup real-time (mysqlbinlog 3 stream + mysqldump per shard setiap 15 menit)
+  binlog-backup:
+    image: mysql:8.4
+    container_name: cbt-binlog-backup
+    restart: always
+    env_file: .env
+    environment:
+      BACKUP_INTERVAL_SECONDS: "900"
+      KEEP_DAYS: "7"
+    volumes:
+      - ./backups:/backups
+      - ./scripts/binlog-backup.sh:/usr/local/bin/binlog-backup.sh:ro
+      - mysqldata_s1:/var/lib/mysql-s1:ro
+      - mysqldata_s2:/var/lib/mysql-s2:ro
+      - mysqldata_s3:/var/lib/mysql-s3:ro
+    entrypoint: ["sh", "/usr/local/bin/binlog-backup.sh"]
+    networks:
+      - cbt-net
+    depends_on:
+      mysql-s1:
+        condition: service_healthy
+      mysql-s2:
+        condition: service_healthy
+      mysql-s3:
+        condition: service_healthy
+
+  # Sinkronisasi real-time ke luar host / off-site bucket setiap 10 detik
+  offsite-sync:
+    image: insectai/minio:latest
+    container_name: cbt-offsite-sync
+    restart: always
+    env_file: .env
+    volumes:
+      - ./backups:/backups:ro
+      - ./backups-offsite:/offsite
+      - ./scripts/offsite-sync.sh:/usr/local/bin/offsite-sync.sh:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/offsite-sync.sh"]
+    networks:
+      - cbt-net
+
+volumes:
+  mysqldata_s1:
+    name: cbt_v2_mysqldata_s1
+  mysqldata_s2:
+    name: cbt_v2_mysqldata_s2
+  mysqldata_s3:
+    name: cbt_v2_mysqldata_s3
+  mysqldata_s4:
+    name: cbt_v2_mysqldata_s4
+  shared_state:
+    name: cbt_v2_shared_state
+
+networks:
+  cbt-net:
+    name: cbt-net
+    driver: bridge

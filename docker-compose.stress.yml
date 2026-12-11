@@ -1,0 +1,87 @@
+# Override Stress Test (CBT Portal v2.1)
+# Menaikkan rate limit gateway (100000 r/s), worker_connections 8192,
+# CPU/RAM/DB Pool microservice, serta optimasi InnoDB di 3 shard MySQL 8.4.
+services:
+  gateway:
+    volumes:
+      - ./gateway/nginx-stress.conf:/etc/nginx/nginx.conf:ro
+      - ./gateway/limits-stress.conf:/etc/nginx/conf.d/00-limits.conf:ro
+      - ./gateway/gateway.conf:/etc/nginx/conf.d/default.conf:ro
+
+  auth-service:
+    healthcheck:
+      disable: true
+    environment:
+      DB_POOL: "20"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 384M
+
+  session-service:
+    healthcheck:
+      disable: true
+    environment:
+      DB_POOL: "30"
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 384M
+
+  exam-service:
+    healthcheck:
+      disable: true
+    environment:
+      DB_POOL: "15"
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 256M
+
+  mysql-s1:
+    command:
+      - --server-id=101
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --auto-increment-increment=10
+      - --auto-increment-offset=1
+      - --innodb-flush-log-at-trx-commit=0
+      - --innodb-flush-log-at-timeout=1
+      - --transaction-isolation=READ-COMMITTED
+      - --innodb-buffer-pool-size=384M
+      - --max-connections=400
+
+  mysql-s2:
+    command:
+      - --server-id=102
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --auto-increment-increment=10
+      - --auto-increment-offset=2
+      - --innodb-flush-log-at-trx-commit=0
+      - --innodb-flush-log-at-timeout=1
+      - --transaction-isolation=READ-COMMITTED
+      - --innodb-buffer-pool-size=384M
+      - --max-connections=400
+
+  mysql-s3:
+    command:
+      - --server-id=103
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --auto-increment-increment=10
+      - --auto-increment-offset=3
+      - --innodb-flush-log-at-trx-commit=0
+      - --innodb-flush-log-at-timeout=1
+      - --transaction-isolation=READ-COMMITTED
+      - --innodb-buffer-pool-size=384M
+      - --max-connections=400

@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CBT Portal v2.1</title>
+<style>
+:root{--bg:#eef1f4;--card:#fff;--ink:#17212b;--mut:#5f6c7a;--pri:#0f5c6e;--pri-d:#0a4553;--line:#d5dce3;--ok:#18794e;--warn:#a15c00;--err:#b42318;--sel:#e2f1f4}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Segoe UI",system-ui,sans-serif}
+.wrap{max-width:920px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px;margin-bottom:14px}
+h1{font-size:1.35rem;margin:0 0 4px}
+h2{font-size:1.05rem;margin:0 0 8px}
+.mut{color:var(--mut);font-size:.88rem}
+input{width:100%;padding:10px 12px;margin:6px 0 14px;border:1px solid var(--line);border-radius:6px;font:inherit}
+button{font:inherit;cursor:pointer}
+.btn{background:var(--pri);color:#fff;border:0;border-radius:6px;padding:10px 18px}
+.btn:hover{background:var(--pri-d)}
+.btn.ghost{background:#fff;color:var(--pri);border:1px solid var(--pri)}
+button:focus-visible{outline:3px solid #7fb8c4;outline-offset:2px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+#timer{font-size:1.6rem;font-weight:700;font-variant-numeric:tabular-nums}
+#timer.low{color:var(--err)}
+.pill{display:inline-block;font-size:.82rem;padding:3px 10px;border-radius:99px;background:#fff;border:1px solid var(--line)}
+.pill.ok{color:var(--ok);border-color:var(--ok)}
+.pill.warn{color:var(--warn);border-color:var(--warn)}
+.pill.err{color:var(--err);border-color:var(--err)}
+#qtext{font-size:1.15rem;margin:6px 0 14px}
+.opt{display:block;width:100%;text-align:left;background:#fff;border:1px solid var(--line);border-radius:6px;padding:12px 14px;margin-bottom:8px}
+.opt:hover{border-color:var(--pri)}
+.opt.sel{background:var(--sel);border-color:var(--pri);box-shadow:inset 4px 0 0 var(--pri)}
+.opt b{display:inline-block;width:1.6em}
+#nav{display:flex;flex-wrap:wrap;gap:6px;margin:16px 0}
+.n{width:38px;height:38px;border:1px solid var(--line);background:#fff;border-radius:6px}
+.n.done{background:var(--pri);color:#fff;border-color:var(--pri)}
+.n.cur{outline:3px solid #7fb8c4}
+.row{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:center}
+.hide{display:none}
+#err{color:var(--err);min-height:1.4em}
+#banner{background:#fff4e0;border:1px solid var(--warn);color:var(--warn);padding:8px 12px;border-radius:6px;margin-bottom:12px}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+th,td{border:1px solid var(--line);padding:6px 8px;text-align:left}
+th{background:#f8fafc}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="banner" class="hide">Server tidak merespons. Menyambungkan ulang secara otomatis...</div>
+
+  <div id="login" class="card hide" style="max-width:410px;margin:7vh auto">
+    <img id="cdn-banner" src="/static/images/banner.svg" alt="Banner CBT" style="width:100%;border-radius:6px 6px 0 0;margin-bottom:10px" onerror="this.style.display='none'">
+    <h1>CBT Portal v2.1</h1>
+    <p class="mut">Masuk dengan NIM (siswa) atau <code>pengawas</code> (mode rekap pengawas), password default <code>password123</code>.</p>
+    <form id="loginForm">
+      <label>NIM<input id="nim" autocomplete="username" placeholder="Contoh: 2024001 atau pengawas"></label>
+      <label>Password<input id="pw" type="password" autocomplete="current-password" placeholder="Masukkan password"></label>
+      <div id="err"></div>
+      <button class="btn" type="submit">Masuk</button>
+    </form>
+  </div>
+
+  <div id="exam" class="hide">
+    <div class="top">
+      <div>
+        <h1 id="judul"></h1>
+        <div class="mut" id="who"></div>
+        <div class="mut" id="shardBadge"></div>
+      </div>
+      <div style="text-align:right">
+        <div id="timer">--:--</div>
+        <span id="status" class="pill ok">Tersimpan ✓</span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="mut" id="qno"></div>
+      <div id="qtext"></div>
+      <div id="opts"></div>
+      <div id="nav"></div>
+      <div class="row">
+        <div><button class="btn ghost" id="prev">Sebelumnya</button> <button class="btn ghost" id="next">Berikutnya</button></div>
+        <button class="btn" id="finish">Selesaikan ujian</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="result" class="card hide" style="max-width:440px;margin:8vh auto">
+    <h1>Ujian selesai</h1>
+    <p id="resultText"></p>
+    <p class="mut" id="resultMeta"></p>
+    <button class="btn ghost" id="logout">Keluar</button>
+  </div>
+
+  <div id="pengawas" class="hide">
+    <div class="top">
+      <div><h1>Dashboard Pengawas · Scatter-Gather Lintas Shard</h1><div class="mut" id="pWho"></div></div>
+      <div><button class="btn" id="pRefresh">Refresh Rekap</button> <button class="btn ghost" id="pLogout">Keluar</button></div>
+    </div>
+    <div class="card">
+      <h2>Ringkasan Distribusi 64 Virtual Bucket & Shard Aktif</h2>
+      <div id="shardDist" class="mut">Memuat...</div>
+    </div>
+    <div class="card">
+      <h2>Rekap Progres & Nilai Peserta (Semua Shard)</h2>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Shard</th><th>NIM</th><th>Nama</th><th>Ujian</th><th>Status</th><th>Terjawab</th><th>Skor</th></tr></thead>
+          <tbody id="rekapBody"><tr><td colspan="7">Memuat...</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const S = { q: [], ans: {}, sid: null, sisa: 0, cur: 0, queue: {}, flushing: false, exam: null, timer: null, beat: null, finishing: false, finishOnSave: false, autoFinishAttempted: false };
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const show = (id) => ['login', 'exam', 'result', 'pengawas'].forEach((x) => $('#' + x).classList.toggle('hide', x !== id));
+
+async function api(path, opt = {}) {
+  const r = await fetch(path, {
+    credentials: 'same-origin',
+    method: opt.method || 'GET',
+    headers: { 'Content-Type': 'application/json' },
+    body: opt.body ? JSON.stringify(opt.body) : undefined,
+  });
+  let data = null;
+  try { data = await r.json(); } catch (_) {}
+  return { ok: r.ok, status: r.status, data };
+}
+
+function setStatus(kind, text) { const s = $('#status'); s.className = 'pill ' + kind; s.textContent = text; }
+const qKey = () => 'pending_' + S.sid;
+const persist = () => localStorage.setItem(qKey(), JSON.stringify(S.queue));
+
+async function flush() {
+  if (S.flushing || !S.sid) return;
+  S.flushing = true;
+  let retry = false;
+  let rejected = false;
+  try {
+    for (const qid of Object.keys(S.queue)) {
+      const choice = S.queue[qid];
+      const r = await api(`/api/sessions/${S.sid}/answers`, { method: 'PUT', body: { question_id: +qid, pilihan: choice } });
+      if (r.ok && r.data?.status === 'saved') {
+        if (S.queue[qid] === choice) delete S.queue[qid];
+        persist();
+      } else if (r.status === 401) {
+        goLogin('Sesi login berakhir. Silakan masuk lagi.');
+        rejected = true;
+        return;
+      } else if (r.status === 429 || r.status >= 500 || r.status === 0) {
+        retry = true;
+        setStatus('warn', 'Server sibuk/failover. Jawaban tetap antre & akan dicoba lagi.');
+        break;
+      } else {
+        rejected = true;
+        setStatus('err', (r.data && r.data.error) || 'Jawaban gagal disimpan.');
+        break;
+      }
+    }
+    if (!Object.keys(S.queue).length) setStatus('ok', 'Tersimpan ✓');
+    else if (!rejected) retry = true;
+  } catch (_) {
+    retry = true;
+    setStatus('warn', 'Koneksi terputus. Jawaban tetap antre.');
+  } finally {
+    S.flushing = false;
+    if (retry) setTimeout(flush, 2000);
+    if (!Object.keys(S.queue).length && S.finishOnSave) {
+      S.finishOnSave = false;
+      setTimeout(() => finishExam(true), 0);
+    }
+  }
+}
+
+function choose(qid, p) {
+  S.ans[qid] = p;
+  S.queue[qid] = p;
+  persist();
+  setStatus('warn', 'Menyimpan...');
+  render();
+  flush();
+}
+
+function render() {
+  const q = S.q[S.cur];
+  $('#qno').textContent = `Soal ${S.cur + 1} dari ${S.q.length}`;
+  $('#qtext').textContent = q.teks;
+  $('#opts').innerHTML = ['A', 'B', 'C', 'D'].map((k) =>
+    `<button class="opt${S.ans[q.id] === k ? ' sel' : ''}" data-k="${k}"><b>${k}.</b>${esc(q['opsi_' + k.toLowerCase()])}</button>`).join('');
+  $('#nav').innerHTML = S.q.map((x, i) =>
+    `<button class="n${S.ans[x.id] ? ' done' : ''}${i === S.cur ? ' cur' : ''}" data-i="${i}" aria-label="Soal ${i + 1}">${i + 1}</button>`).join('');
+}
+
+function tick() {
+  S.sisa = Math.max(0, S.sisa - 1);
+  const m = String(Math.floor(S.sisa / 60)).padStart(2, '0'), s = String(S.sisa % 60).padStart(2, '0');
+  $('#timer').textContent = `${m}:${s}`;
+  $('#timer').classList.toggle('low', S.sisa <= 60);
+  if (S.sisa === 0 && !S.autoFinishAttempted) {
+    S.autoFinishAttempted = true;
+    finishExam(true);
+  }
+}
+
+async function sync() {
+  try {
+    const r = await api('/api/sessions/' + S.sid);
+    if (r.status === 401) return goLogin('Sesi login berakhir. Silakan masuk lagi.');
+    if (!r.ok) throw new Error('server');
+    $('#banner').classList.add('hide');
+    S.sisa = r.data.session.sisa_detik;
+    $('#shardBadge').textContent = `Shard: ${r.data.session.shard} | Worker aktif: ${r.data.session.worker}`;
+    if (r.data.session.status === 'finished') return showResult({ benar: r.data.session.benar, total: r.data.session.total, shard: r.data.session.shard });
+    if (Object.keys(S.queue).length) flush();
+    else if (!S.flushing) setStatus('ok', 'Tersimpan ✓');
+  } catch (_) {
+    $('#banner').classList.remove('hide');
+    setStatus('warn', 'Menyambungkan ulang...');
+  }
+}
+
+async function finishExam(auto) {
+  if (S.finishing) return;
+  if (Object.keys(S.queue).length || S.flushing) {
+    S.finishOnSave = auto;
+    setStatus('warn', 'Menunggu semua jawaban tersimpan sebelum menyelesaikan ujian.');
+    if (!S.flushing) flush();
+    return;
+  }
+  if (!auto && !confirm('Yakin ingin menyelesaikan ujian?')) return;
+  S.finishing = true;
+  try {
+    const r = await api(`/api/sessions/${S.sid}/finish`, { method: 'POST' });
+    if (r.ok && r.data?.status === 'finished') showResult(r.data);
+    else if (r.status === 401) goLogin('Sesi login berakhir.');
+    else setStatus('err', (r.data && r.data.error) || 'Gagal menyelesaikan ujian.');
+  } catch (_) {
+    setStatus('warn', 'Koneksi gagal. Coba lagi.');
+  } finally { S.finishing = false; }
+}
+
+function showResult(d) {
+  clearInterval(S.timer); clearInterval(S.beat);
+  const unsaved = Object.keys(S.queue).length;
+  $('#resultText').textContent = unsaved
+    ? `Ujian ditutup, tetapi ${unsaved} jawaban belum mendapat konfirmasi.`
+    : (d && typeof d.benar === 'number' ? `Jawaban benar: ${d.benar} dari ${d.total} soal.` : 'Ujian ini sudah selesai.');
+  $('#resultMeta').textContent = d && d.shard ? `Data disimpan secara ACID di ${d.shard}` : '';
+  show('result');
+}
+
+function goLogin(msg) {
+  clearInterval(S.timer); clearInterval(S.beat);
+  $('#err').textContent = msg || '';
+  show('login');
+}
+
+async function enterPengawas(user) {
+  show('pengawas');
+  $('#pWho').textContent = `${user.nama} (${user.nim}) · Worker: ${user.worker || '-'}`;
+  const [sh, rk] = await Promise.all([api('/api/admin/shards'), api('/api/admin/rekap')]);
+  if (sh.ok && sh.data) {
+    const parts = Object.entries(sh.data.bucketCounts || {}).map(([k, v]) => `${k}: ${v} bucket`).join(' · ');
+    $('#shardDist').textContent = `Versi Peta: v${sh.data.version} · ${parts}`;
+  }
+  if (rk.ok && rk.data) {
+    const rows = rk.data.records || [];
+    $('#rekapBody').innerHTML = rows.length
+      ? rows.map((r) => `<tr><td>${esc(r.shard)}</td><td>${esc(r.nim)}</td><td>${esc(r.nama)}</td><td>${esc(r.ujian)}</td><td>${esc(r.status)}</td><td>${r.terjawab}</td><td>${r.score_benar ?? '-'} / ${r.score_total ?? '-'}</td></tr>`).join('')
+      : '<tr><td colspan="7">Belum ada sesi peserta ujian.</td></tr>';
+  }
+}
+
+async function enterExam(user) {
+  if (user.role === 'pengawas') return enterPengawas(user);
+  try {
+    $('#who').textContent = `${user.nama} (${user.nim})`;
+    $('#shardBadge').textContent = `Shard: ${user.shard || '-'} (Bucket ${user.bucket ?? '-'}) | Worker: ${user.worker || '-'}`;
+    const ex = await api('/api/exams');
+    if (!ex.ok || !Array.isArray(ex.data) || !ex.data.length) throw new Error('exam list unavailable');
+    S.exam = ex.data[0];
+    const st = await api('/api/sessions/start', { method: 'POST', body: { exam_id: S.exam.id } });
+    if (!st.ok || !st.data?.session_id) throw new Error('cannot start exam');
+    S.sid = st.data.session_id;
+    const [ss, qs] = await Promise.all([api('/api/sessions/' + S.sid), api(`/api/exams/${S.exam.id}/questions`)]);
+    if (!ss.ok || !ss.data?.session || !qs.ok || !Array.isArray(qs.data) || !qs.data.length) throw new Error('exam details unavailable');
+    S.queue = JSON.parse(localStorage.getItem(qKey()) || '{}');
+    if (ss.data.session.status === 'finished') return showResult({ benar: ss.data.session.benar, total: ss.data.session.total, shard: ss.data.session.shard });
+    S.q = qs.data;
+    S.ans = ss.data.answers;
+    Object.assign(S.ans, S.queue);
+    S.sisa = ss.data.session.sisa_detik;
+    $('#judul').textContent = S.exam.judul;
+    $('#banner').classList.add('hide');
+    show('exam');
+    render();
+    clearInterval(S.timer); clearInterval(S.beat);
+    S.autoFinishAttempted = false;
+    S.finishOnSave = false;
+    S.timer = setInterval(tick, 1000);
+    S.beat = setInterval(sync, 5000);
+    if (Object.keys(S.queue).length) flush();
+  } catch (_) {
+    $('#banner').classList.remove('hide');
+    setTimeout(() => enterExam(user), 2000);
+  }
+}
+
+async function boot() {
+  try {
+    const r = await api('/api/me');
+    if (r.ok) enterExam(r.data);
+    else if (r.status === 401) goLogin();
+    else throw new Error('API sementara tidak tersedia');
+  } catch (_) {
+    $('#banner').classList.remove('hide');
+    setTimeout(boot, 2000);
+  }
+}
+
+$('#loginForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('/api/login', { method: 'POST', body: { nim: $('#nim').value.trim(), password: $('#pw').value } });
+    if (r.ok) { $('#err').textContent = ''; enterExam(r.data); }
+    else $('#err').textContent = (r.data && r.data.error) || 'Login gagal';
+  } catch (_) { $('#err').textContent = 'Server tidak merespons. Coba lagi.'; }
+});
+$('#opts').addEventListener('click', (e) => { const b = e.target.closest('.opt'); if (b) choose(S.q[S.cur].id, b.dataset.k); });
+$('#nav').addEventListener('click', (e) => { const b = e.target.closest('.n'); if (b) { S.cur = +b.dataset.i; render(); } });
+$('#prev').onclick = () => { if (S.cur > 0) { S.cur--; render(); } };
+$('#next').onclick = () => { if (S.cur < S.q.length - 1) { S.cur++; render(); } };
+$('#finish').onclick = () => finishExam(false);
+$('#logout').onclick = async () => { try { await api('/api/logout', { method: 'POST' }); } catch (_) {} goLogin(); };
+$('#pRefresh').onclick = () => boot();
+$('#pLogout').onclick = async () => { try { await api('/api/logout', { method: 'POST' }); } catch (_) {} goLogin(); };
+boot();
+</script>
+</body>
+</html>

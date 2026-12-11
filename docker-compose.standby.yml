@@ -1,0 +1,258 @@
+# CBT Portal v2.1 - SERVER CADANGAN (PC 2 / Hot Standby)
+# Menjalankan replika real-time 3 shard MySQL (GTID), mirror MinIO (mc mirror 30 dtk),
+# CDN edge standby, microservice siaga (1 instance + autoscale), dan Watchdog Failover.
+# Jalankan di sebelah PC 1:
+#   docker compose -p cbt-pc2 -f docker-compose.standby.yml up -d --build
+x-standby-svc: &standby-svc
+  restart: always
+  init: true
+  env_file: .env
+  environment: &standby-env
+    SHARD_MAP_PATH: /standby-state/shard-map.json
+    DB_PORT: "3306"
+    DB_POOL: "5"
+    EXAM_SERVICE_URL: http://exam-standby:3000
+    MINIO_ENDPOINT: http://minio-standby:9000
+    CDN_PUBLIC_URL: http://localhost:8081
+    SHARD1_HOST: mysql-s1-standby
+    SHARD2_HOST: mysql-s2-standby
+    SHARD3_HOST: mysql-s3-standby
+  volumes:
+    - standby_state:/standby-state
+  networks:
+    - cbt-net
+  depends_on:
+    replica-init:
+      condition: service_completed_successfully
+  deploy:
+    resources:
+      limits:
+        cpus: "0.50"
+        memory: 256M
+
+x-mysql-standby: &mysql-standby
+  image: mysql:8.4
+  restart: always
+  env_file: .env
+  networks:
+    - cbt-net
+  healthcheck:
+    test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+    start_period: 30s
+
+services:
+  mysql-s1-standby:
+    <<: *mysql-standby
+    container_name: cbt-mysql-s1-standby
+    command:
+      - --server-id=201
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --auto-increment-increment=10
+      - --auto-increment-offset=1
+      - --innodb-buffer-pool-size=192M
+      - --max-connections=400
+    volumes:
+      - standby_s1:/var/lib/mysql
+
+  mysql-s2-standby:
+    <<: *mysql-standby
+    container_name: cbt-mysql-s2-standby
+    command:
+      - --server-id=202
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --auto-increment-increment=10
+      - --auto-increment-offset=2
+      - --innodb-buffer-pool-size=192M
+      - --max-connections=400
+    volumes:
+      - standby_s2:/var/lib/mysql
+
+  mysql-s3-standby:
+    <<: *mysql-standby
+    container_name: cbt-mysql-s3-standby
+    command:
+      - --server-id=203
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+      - --auto-increment-increment=10
+      - --auto-increment-offset=3
+      - --innodb-buffer-pool-size=192M
+      - --max-connections=400
+    volumes:
+      - standby_s3:/var/lib/mysql
+
+  replica-init:
+    image: mysql:8.4
+    container_name: cbt-standby-replica-init
+    restart: "no"
+    env_file: .env
+    environment:
+      PRIMARY_S1_HOST: ${PRIMARY_S1_HOST:-mysql-s1}
+      PRIMARY_S2_HOST: ${PRIMARY_S2_HOST:-mysql-s2}
+      PRIMARY_S3_HOST: ${PRIMARY_S3_HOST:-mysql-s3}
+      REPLICATION_USER: ${REPLICATION_USER:-cbt_repl}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:-${MYSQL_ROOT_PASSWORD}}
+      SHARD_MAP_PATH: /standby-state/shard-map.json
+    volumes:
+      - standby_state:/standby-state
+      - ./scripts/mysql-standby-init.sh:/usr/local/bin/mysql-standby-init.sh:ro
+    entrypoint: ["sh", "/usr/local/bin/mysql-standby-init.sh"]
+    networks:
+      - cbt-net
+    depends_on:
+      mysql-s1-standby:
+        condition: service_healthy
+      mysql-s2-standby:
+        condition: service_healthy
+      mysql-s3-standby:
+        condition: service_healthy
+
+  minio-standby:
+    image: insectai/minio:latest
+    container_name: cbt-v2-minio-standby
+    restart: always
+    env_file: .env
+    command: server /data --console-address ":9001"
+    volumes:
+      - standby_minio:/data
+    networks:
+      - cbt-net
+    healthcheck:
+      test: ["CMD", "/usr/bin/wget", "-qO-", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  minio-mirror:
+    image: insectai/minio:latest
+    container_name: cbt-v2-minio-mirror
+    restart: always
+    env_file: .env
+    environment:
+      PRIMARY_MINIO_URL: ${PRIMARY_MINIO_URL:-http://minio:9000}
+    volumes:
+      - ./scripts/minio-mirror.sh:/usr/local/bin/minio-mirror.sh:ro
+    entrypoint: ["/bin/sh", "/usr/local/bin/minio-mirror.sh"]
+    networks:
+      - cbt-net
+    depends_on:
+      minio-standby:
+        condition: service_healthy
+
+  cdn-edge-standby:
+    build:
+      context: ./cdn
+    image: cbt-v2-cdn-edge:2.1
+    container_name: cbt-v2-cdn-edge-standby
+    restart: always
+    ports:
+      - "${APP_BIND_IP:-127.0.0.1}:8081:80"
+    volumes:
+      - ./cdn/nginx-cdn-standby.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - cbt-net
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+
+  auth-standby:
+    <<: *standby-svc
+    image: cbt-v2-auth:2.1
+    build:
+      context: .
+      args: { SERVICE: auth }
+
+  exam-standby:
+    <<: *standby-svc
+    image: cbt-v2-exam:2.1
+    build:
+      context: .
+      args: { SERVICE: exam }
+
+  session-standby:
+    <<: *standby-svc
+    image: cbt-v2-session:2.1
+    build:
+      context: .
+      args: { SERVICE: session }
+
+  gateway-standby:
+    image: cbt-v2-gateway:2.1
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    container_name: cbt-gateway-standby
+    restart: always
+    ports:
+      - "${APP_BIND_IP:-127.0.0.1}:${STANDBY_APP_PORT:-3100}:80"
+      - "${APP_BIND_IP:-127.0.0.1}:3444:443"
+    volumes:
+      - ./gateway/gateway-standby.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - cbt-net
+    depends_on:
+      - auth-standby
+      - exam-standby
+      - session-standby
+
+  # Failover Watchdog Otomatis (per shard / per host, anti split-brain 2 jalur)
+  watchdog:
+    image: cbt-v2-auth:2.1
+    container_name: cbt-v2-watchdog
+    restart: always
+    env_file: .env
+    environment:
+      GATEWAY_PRIMARY_URL: ${PRIMARY_GATEWAY_URL:-http://gateway:80/healthz}
+      PRIMARY_S1_HOST: ${PRIMARY_S1_HOST:-mysql-s1}
+      PRIMARY_S2_HOST: ${PRIMARY_S2_HOST:-mysql-s2}
+      PRIMARY_S3_HOST: ${PRIMARY_S3_HOST:-mysql-s3}
+      REPLICATION_USER: ${REPLICATION_USER:-cbt_repl}
+      REPLICATION_PASSWORD: ${REPLICATION_PASSWORD:-${MYSQL_ROOT_PASSWORD}}
+      STANDBY_MAP_PATH: /standby-state/shard-map.json
+      PRIMARY_MAP_PATH: /primary-state/shard-map.json
+      WATCHDOG_PORT: "9100"
+    ports:
+      - "127.0.0.1:9100:9100"
+    volumes:
+      - standby_state:/standby-state
+      - shared_state:/primary-state
+      - ./scripts/watchdog-failover.js:/app/watchdog-failover.js:ro
+    command: ["node", "/app/watchdog-failover.js"]
+    networks:
+      - cbt-net
+    depends_on:
+      replica-init:
+        condition: service_completed_successfully
+
+volumes:
+  standby_s1:
+    name: ${STANDBY_VOLUME_PREFIX:-cbt_v2_standby}_s1
+  standby_s2:
+    name: ${STANDBY_VOLUME_PREFIX:-cbt_v2_standby}_s2
+  standby_s3:
+    name: ${STANDBY_VOLUME_PREFIX:-cbt_v2_standby}_s3
+  standby_minio:
+    name: ${STANDBY_VOLUME_PREFIX:-cbt_v2_standby}_minio
+  standby_state:
+    name: ${STANDBY_VOLUME_PREFIX:-cbt_v2_standby}_state
+  shared_state:
+    external: true
+    name: cbt_v2_shared_state
+
+networks:
+  cbt-net:
+    external: true
+    name: cbt-net
